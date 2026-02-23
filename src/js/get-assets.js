@@ -1,12 +1,11 @@
 /**
  * Get all asset ids
  */
-var getAssets = function() {
-  var host = window.location.host
-  if(host == 'planningregister.londonlegacy.co.uk') {
+const getAssets = () => {
+  const host = window.location.host
+  if (host === 'planningregister.londonlegacy.co.uk') {
     getApasAssets()
-  }
-  else {
+  } else {
     getIdoxAssets()
   }
 }
@@ -14,109 +13,101 @@ var getAssets = function() {
 /**
  * Get all asset ids for Idox pages
  */
-var getIdoxAssets = function() {
-  var assets = []
-  var download_column, title_column
+const getIdoxAssets = () => {
+  const assets = []
+  let download_column, title_column
 
   // Determine which column contains downloads
   // Because for whatever reason this varies between domain
-  $('#Documents tr:first-child th').each(function(index, el) {
-    if($(this).html() == 'View') {
+  const headers = document.querySelectorAll('#Documents tr:first-child th')
+  headers.forEach((th, index) => {
+    if (th.innerHTML === 'View') {
       download_column = index + 1
-    }
-    else if($(this).children('a').html() == 'Description') {
-      title_column = index + 1
+    } else {
+      const a = th.querySelector('a')
+      if (a && a.innerHTML === 'Description') {
+        title_column = index + 1
+      }
     }
   })
 
   // For each download link
-  $('#Documents td:nth-child(' + download_column + ') a').each(function(index, el) {
+  const links = document.querySelectorAll(`#Documents td:nth-child(${download_column}) a`)
+  links.forEach(link => {
     // Add to list
+    const tr = link.closest('tr')
+    const titleTd = tr.querySelector(`td:nth-child(${title_column})`)
     assets.push({
-      href: window.location.origin + $(this).attr('href'),
-      title: $(this).parent().parent().children('td:nth-child(' + title_column + ')').html()
+      href: window.location.origin + link.getAttribute('href'),
+      title: titleTd ? titleTd.innerHTML : ''
     })
   })
-  .promise()
-  .done(function() {
-    console.log('Planning Application Downloader is downloading:', assets)
-    // Send message to background.js
-    chrome.runtime.sendMessage({
-      message: 'downloadAssets',
-      assets: assets
-    })
+
+  console.log('Planning Application Downloader is downloading:', assets)
+  // Send message to background.js
+  chrome.runtime.sendMessage({
+    message: 'downloadAssets',
+    assets: assets
   })
 }
 
 /**
  * Get all asset ids for Apas pages
  */
-var getApasAssets = function() {
-  var assets = []
-  var download_column = 2
-  var deferreds = []
+const getApasAssets = async () => {
+  const assets = []
+  const download_column = 2
 
   // Change to show all downloads
   // @todo fix this
-  $('#tableMedia_length select').val(-1).trigger('change')
+  const select = document.querySelector('#tableMedia_length select')
+  if (select) {
+    select.value = '-1'
+    select.dispatchEvent(new Event('change'))
+  }
 
   // For each download link
-  $('#tableMedia td:nth-child(' + download_column + ') a').each(function(index, el) {
-    // Get the sequence and APN key from the href url
-    // var seq = urlParam($(this).attr('href').substr(25), 'theSeqNo')
-    // var apn = urlParam($(this).attr('href').substr(25), 'theApnkey')
+  const links = document.querySelectorAll(`#tableMedia td:nth-child(${download_column}) a`)
 
-    // Extract the file extension from the end of the file name
-    // var file = $(this).html().split('.')
-    // var ext = file[file.length - 1]
-
-    var asset = {
-      url: window.location.origin + '/swift/apas/run/' + $(this).attr('href'),
-      // href: window.location.origin + '/swift/MediaTemp/' + apn + '-' + seq + '.' + ext,
-      title: $(this).html(),
-      filename: $(this).html()
+  const promises = Array.from(links).map(async (link) => {
+    const asset = {
+      url: window.location.origin + '/swift/apas/run/' + link.getAttribute('href'),
+      title: link.innerHTML,
+      filename: link.innerHTML
     }
 
-    //@todo open page
-    // href: window.location.origin + '/swift/apas/run/' + $(this).attr('href'),
-    // before download. THis might trigger it to be loaded?
-    // Fetch the href URL to ensure APAS has prepared the file for downloading.
-    // var url = 
-    deferreds.push(
-      $.get(asset.url, function(data) {
-        // Example of data:
-        // <meta http-equiv="Refresh" content="0; URL=../../MediaTemp/7386-126155.pdf">
+    try {
+      const response = await fetch(asset.url)
+      const data = await response.text()
 
-        // Extract download url from href:
-        asset.href = window.location.origin + '/swift/' + data.substr(49, data.length - 49 - 2)
+      // Example of data:
+      // <meta http-equiv="Refresh" content="0; URL=../../MediaTemp/7386-126155.pdf">
 
-        // Add asset to list
-        assets.push(asset)
-      })
-    )
+      // Extract download url from href:
+      asset.href = window.location.origin + '/swift/' + data.substring(49, data.length - 2)
+
+      // Add asset to list
+      assets.push(asset)
+    } catch (e) {
+      console.error('Failed to fetch APAS asset:', e)
+    }
   })
 
-  $.when.apply(null, deferreds).done(function() {
-    console.log('Planning Application Downloader is downloading:', assets)
-    // Send message to background.js
-    chrome.runtime.sendMessage({
-      message: 'downloadAssets',
-      assets: assets
-    })
+  await Promise.all(promises)
+
+  console.log('Planning Application Downloader is downloading:', assets)
+  // Send message to background.js
+  chrome.runtime.sendMessage({
+    message: 'downloadAssets',
+    assets: assets
   })
 }
-
-// https://stackoverflow.com/questions/7731778/get-query-string-parameters-url-values-with-jquery-javascript-querystring\
-// var urlParam = function(str, name) {
-//   var results = new RegExp('[\?&]' + name + '=([^&#]*)').exec(str)
-//   return (results !== null) ? results[1] || 0 : false;
-// }
 
 /**
  * Message listener
  */
-chrome.runtime.onMessage.addListener(function(request, sender, sendResponse) {
-  if(request.message === 'getAssets') {
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if (request.message === 'getAssets') {
     getAssets()
   }
 })
